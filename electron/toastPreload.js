@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('toastBridge', {
     ipcRenderer.on('toast:data', listener);
     return () => ipcRenderer.removeListener('toast:data', listener);
   },
-  dismiss: () => ipcRenderer.send('toast:dismiss'),
+  dismiss: (toastId) => ipcRenderer.send('toast:dismiss', toastId),
   next: () => ipcRenderer.send('toast:next'),
   replay: () => ipcRenderer.send('toast:replay'),
   toggleMute: () => ipcRenderer.send('toast:toggleMute'),

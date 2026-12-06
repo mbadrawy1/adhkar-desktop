@@ -15,13 +15,37 @@ class ToastWindowService {
     this.currentHeight = 230;
     this.pendingPayload = null;
     this.ipcRegistered = false;
+    this.toastCounter = 0;
+    this.activeToastId = 0;
+    this.displayHandler = null;
+  }
+
+  registerDisplayListeners() {
+    if (this.displayHandler) return;
+    this.displayHandler = () => {
+      this.positionWindow();
+    };
+    screen.on('display-metrics-changed', this.displayHandler);
+    screen.on('display-added', this.displayHandler);
+    screen.on('display-removed', this.displayHandler);
+  }
+
+  unregisterDisplayListeners() {
+    if (!this.displayHandler) return;
+    screen.removeListener('display-metrics-changed', this.displayHandler);
+    screen.removeListener('display-added', this.displayHandler);
+    screen.removeListener('display-removed', this.displayHandler);
+    this.displayHandler = null;
   }
 
   registerIpc() {
     if (this.ipcRegistered) return;
     this.ipcRegistered = true;
 
-    ipcMain.on('toast:dismiss', () => {
+    ipcMain.on('toast:dismiss', (_event, toastId) => {
+      if (toastId !== undefined && toastId !== null && toastId !== this.activeToastId) {
+        return;
+      }
       this.hide();
     });
 
@@ -53,6 +77,7 @@ class ToastWindowService {
 
   create() {
     this.registerIpc();
+    this.registerDisplayListeners();
     if (this.win && !this.win.isDestroyed()) return this.win;
 
     this.win = new BrowserWindow({
@@ -72,6 +97,7 @@ class ToastWindowService {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: false,
       },
     });
 
@@ -85,6 +111,15 @@ class ToastWindowService {
         this.pendingPayload = null;
         this.showToast(p);
       }
+    });
+
+    this.win.webContents.on('render-process-gone', () => {
+      this.ready = false;
+      if (this.win && !this.win.isDestroyed()) {
+        this.win.destroy();
+      }
+      this.win = null;
+      this.create();
     });
 
     if (this.isDev) {
@@ -122,12 +157,18 @@ class ToastWindowService {
       y = workArea.y + margin;
     }
 
-    this.win.setBounds({
-      x: Math.round(x),
-      y: Math.round(y),
-      width: this.currentWidth,
-      height: this.currentHeight,
-    });
+    try {
+      this.win.setResizable(true);
+      this.win.setBounds({
+        x: Math.round(x),
+        y: Math.round(y),
+        width: this.currentWidth,
+        height: this.currentHeight,
+      });
+      this.win.setResizable(false);
+    } catch {
+      // ignore if window is tearing down
+    }
   }
 
   showToast(payload) {
@@ -138,9 +179,19 @@ class ToastWindowService {
       this.pendingPayload = payload;
       return;
     }
+
+    const toastId = ++this.toastCounter;
+    this.activeToastId = toastId;
+    const enriched = { ...payload, toastId };
+
     this.positionWindow();
-    this.win.webContents.send('toast:data', payload);
+    this.win.setAlwaysOnTop(true, 'screen-saver');
+    this.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    this.win.webContents.send('toast:data', enriched);
     this.win.showInactive();
+    if (typeof this.win.moveTop === 'function') {
+      this.win.moveTop();
+    }
   }
 
   updateMuteState(muted) {
@@ -150,12 +201,19 @@ class ToastWindowService {
   }
 
   hide() {
-    if (this.win && !this.win.isDestroyed() && this.win.isVisible()) {
-      this.win.hide();
+    this.activeToastId = 0;
+    if (this.win && !this.win.isDestroyed()) {
+      if (this.ready) {
+        this.win.webContents.send('toast:data', { type: 'clear' });
+      }
+      if (this.win.isVisible()) {
+        this.win.hide();
+      }
     }
   }
 
   destroy() {
+    this.unregisterDisplayListeners();
     if (this.win && !this.win.isDestroyed()) {
       this.win.destroy();
       this.win = null;

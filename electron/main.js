@@ -1,5 +1,5 @@
 const path = require('path');
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor } = require('electron');
 
 const { Store } = require('./services/store');
 const { AdhkarRepo } = require('./services/adhkarRepo');
@@ -28,6 +28,8 @@ const gotLock = isSmokeTest ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 }
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 function buildPublicState() {
   const data = store.getData();
@@ -142,7 +144,7 @@ function registerIpcHandlers() {
     const updated = store.updateSettings(partial);
 
     if (partial && partial.notifications) {
-      scheduler.reschedule();
+      scheduler.reschedule(false);
       if (toastService) toastService.positionWindow();
     }
     if (partial && partial.audio && partial.audio.muted) {
@@ -242,8 +244,8 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('audio:getVoices', () => audioService.getVoices());
-  ipcMain.handle('audio:refreshVoices', () => {
-    audioService.requestVoicesRefresh();
+  ipcMain.handle('audio:refreshVoices', async () => {
+    await audioService.requestVoicesRefresh();
     return audioService.getVoices();
   });
   ipcMain.handle('audio:testVoice', (_event, opts) => {
@@ -367,23 +369,34 @@ app.whenReady().then(() => {
   scheduler.start();
   prayerService.start();
 
+  const handleSystemResume = () => {
+    if (toastService) toastService.positionWindow();
+    if (scheduler) scheduler.onSystemResume();
+    if (prayerService) prayerService.checkAlerts();
+  };
+  powerMonitor.on('resume', handleSystemResume);
+  powerMonitor.on('unlock-screen', handleSystemResume);
+
   if (isSmokeTest) {
-    setTimeout(() => {
+    setTimeout(async () => {
+      await audioService.requestVoicesRefresh().catch(() => {});
       const state = buildPublicState();
       const triggered = scheduler.triggerDhikrNow(true);
+      const voices = audioService.getVoices();
       const summary = {
         ok: true,
         adhkarCount: state.adhkar.length,
         enabledPopupCount: repo.getEnabledPopupAdhkar().length,
         cityName: state.prayerSchedule.cityName,
         nextPrayer: state.prayerSchedule.nextPrayer ? state.prayerSchedule.nextPrayer.key : null,
-        voicesDetected: audioService.getVoices().length,
+        voicesDetected: voices.length,
+        arabicVoicesDetected: voices.filter((v) => v.isArabic).length,
         triggeredDhikrId: triggered ? triggered.id : null,
       };
       console.log('SMOKE_TEST_OK', JSON.stringify(summary));
       isQuitting = true;
       app.quit();
-    }, 2800);
+    }, 3500);
   }
 });
 

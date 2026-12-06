@@ -33,12 +33,22 @@ class DhikrScheduler {
     this.intervalHandle = null;
     this.pauseTimeoutHandle = null;
     this.midnightCheckHandle = null;
+    this.resumeTimeoutHandle = null;
+    this.nextRunAt = null;
+    this.currentIntervalMs = null;
     this.lastShownId = null;
     this.lastShownPayload = null;
   }
 
+  getIntervalMs() {
+    const settings = this.store.get('settings');
+    const notif = (settings && settings.notifications) || {};
+    const mins = Math.max(1, Math.min(1440, Number(notif.intervalMinutes) || 15));
+    return mins * 60 * 1000;
+  }
+
   start() {
-    this.reschedule();
+    this.reschedule(true);
     this.schedulePauseExpiration();
     this.startMidnightWatcher();
   }
@@ -56,6 +66,10 @@ class DhikrScheduler {
       clearInterval(this.midnightCheckHandle);
       this.midnightCheckHandle = null;
     }
+    if (this.resumeTimeoutHandle) {
+      clearTimeout(this.resumeTimeoutHandle);
+      this.resumeTimeoutHandle = null;
+    }
   }
 
   startMidnightWatcher() {
@@ -68,20 +82,57 @@ class DhikrScheduler {
     }, 30 * 1000);
   }
 
-  reschedule() {
-    if (this.intervalHandle) {
-      clearInterval(this.intervalHandle);
-      this.intervalHandle = null;
-    }
+  reschedule(forceReset = false) {
     const settings = this.store.get('settings');
-    const notif = settings.notifications || {};
-    if (!notif.enabled) return;
+    const notif = (settings && settings.notifications) || {};
+    if (!notif.enabled) {
+      if (this.intervalHandle) {
+        clearInterval(this.intervalHandle);
+        this.intervalHandle = null;
+      }
+      this.nextRunAt = null;
+      this.currentIntervalMs = null;
+      return;
+    }
 
-    const mins = Math.max(1, Math.min(1440, Number(notif.intervalMinutes) || 15));
-    const ms = mins * 60 * 1000;
-    this.intervalHandle = setInterval(() => {
-      this.tick();
-    }, ms);
+    const intervalMs = this.getIntervalMs();
+    if (forceReset || !this.nextRunAt || this.currentIntervalMs !== intervalMs) {
+      this.currentIntervalMs = intervalMs;
+      this.nextRunAt = Date.now() + intervalMs;
+    }
+
+    if (!this.intervalHandle) {
+      this.intervalHandle = setInterval(() => {
+        this.checkDue();
+      }, 10 * 1000);
+    }
+  }
+
+  checkDue() {
+    const settings = this.store.get('settings');
+    const notif = (settings && settings.notifications) || {};
+    if (!notif.enabled) return;
+    if (this.isPaused()) return;
+    if (!this.nextRunAt) {
+      this.nextRunAt = Date.now() + this.getIntervalMs();
+      return;
+    }
+    if (Date.now() < this.nextRunAt) return;
+
+    this.nextRunAt = Date.now() + this.getIntervalMs();
+    if (isInQuietHours(new Date(), notif)) return;
+    this.triggerDhikrNow(false);
+  }
+
+  onSystemResume() {
+    if (this.resumeTimeoutHandle) {
+      clearTimeout(this.resumeTimeoutHandle);
+      this.resumeTimeoutHandle = null;
+    }
+    this.resumeTimeoutHandle = setTimeout(() => {
+      this.resumeTimeoutHandle = null;
+      this.checkDue();
+    }, 3000);
   }
 
   isPaused() {
@@ -144,6 +195,12 @@ class DhikrScheduler {
       });
       if (this.onStateChanged) this.onStateChanged();
     }
+    const settings = this.store.get('settings');
+    if (settings && settings.notifications && settings.notifications.enabled) {
+      if (!this.nextRunAt || this.nextRunAt < Date.now()) {
+        this.nextRunAt = Date.now() + this.getIntervalMs();
+      }
+    }
   }
 
   getNextDhikr(order = 'random', allowFallback = false) {
@@ -187,6 +244,9 @@ class DhikrScheduler {
     const settings = this.store.get('settings');
     const notif = settings.notifications || {};
     const audio = settings.audio || {};
+    if (manual && notif.enabled) {
+      this.nextRunAt = Date.now() + this.getIntervalMs();
+    }
     const dhikr = this.getNextDhikr(notif.order || 'random', manual);
     if (!dhikr) return null;
 
@@ -199,8 +259,16 @@ class DhikrScheduler {
       theme: settings.theme || 'light',
     };
     this.lastShownPayload = payload;
-    this.toastService.showToast(payload);
-    this.audioService.playDhikrAudio(dhikr.text, audio);
+    try {
+      this.toastService.showToast(payload);
+    } catch (err) {
+      console.error('Failed to show toast notification:', err);
+    }
+    try {
+      this.audioService.playDhikrAudio(dhikr.text, audio);
+    } catch (err) {
+      console.error('Failed to play dhikr audio:', err);
+    }
     return dhikr;
   }
 

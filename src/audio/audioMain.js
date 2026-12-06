@@ -2,6 +2,7 @@
 
 let audioCtx = null;
 let currentAudioEl = null;
+let currentObjectUrl = null;
 const blobCache = new Map();
 
 function getAudioContext() {
@@ -56,6 +57,14 @@ function stopAllAudio() {
       // ignore
     }
     currentAudioEl = null;
+  }
+  if (currentObjectUrl) {
+    try {
+      URL.revokeObjectURL(currentObjectUrl);
+    } catch {
+      // ignore
+    }
+    currentObjectUrl = null;
   }
 }
 
@@ -152,6 +161,37 @@ async function playCustomFile(filePath, volume = 0.85) {
   });
 }
 
+function playWavBytes(bytes, mimeType = 'audio/wav', volume = 0.85) {
+  stopAllAudio();
+  if (!bytes || bytes.length === 0) return;
+
+  const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+  const url = URL.createObjectURL(blob);
+  currentObjectUrl = url;
+
+  const audio = new Audio(url);
+  audio.volume = Math.max(0, Math.min(1, Number(volume) ?? 0.85));
+  currentAudioEl = audio;
+
+  const cleanup = () => {
+    if (currentObjectUrl === url) {
+      currentObjectUrl = null;
+    }
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  };
+
+  audio.addEventListener('ended', cleanup, { once: true });
+  audio.addEventListener('error', cleanup, { once: true });
+  audio.play().catch(() => {
+    cleanup();
+    playSynthesizedChime('dhikr', volume);
+  });
+}
+
 if ('speechSynthesis' in window) {
   window.speechSynthesis.onvoiceschanged = () => {
     collectAndReportVoices();
@@ -178,6 +218,9 @@ window.audioBridge.onCommand((cmd) => {
       break;
     case 'customFile':
       playCustomFile(cmd.filePath, cmd.volume);
+      break;
+    case 'playWavBytes':
+      playWavBytes(cmd.bytes, cmd.mimeType, cmd.volume);
       break;
     case 'stop':
       stopAllAudio();

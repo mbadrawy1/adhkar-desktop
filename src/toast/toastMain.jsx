@@ -24,15 +24,25 @@ function ToastApp() {
   const [remainingMs, setRemainingMs] = useState(12000);
   const [totalMs, setTotalMs] = useState(12000);
   const cardRef = useRef(null);
+  const remainingRef = useRef(12000);
 
   useEffect(() => {
     const unsub = window.toastBridge.onData((payload) => {
       if (!payload) return;
+      if (payload.type === 'clear') {
+        remainingRef.current = 0;
+        setData(null);
+        setHovered(false);
+        setRemainingMs(0);
+        return;
+      }
       if (payload.type === 'muteSync') {
         setData((prev) => (prev ? { ...prev, muted: Boolean(payload.muted) } : prev));
         return;
       }
       const durMs = Math.max(4, Number(payload.durationSeconds) || 12) * 1000;
+      remainingRef.current = durMs;
+      setHovered(false);
       setData(payload);
       setTotalMs(durMs);
       setRemainingMs(durMs);
@@ -41,28 +51,36 @@ function ToastApp() {
   }, []);
 
   useEffect(() => {
-    if (!data) return undefined;
-    if (hovered) return undefined;
+    if (!data || hovered) return undefined;
 
+    let lastTime = Date.now();
+    const activeToastId = data.toastId;
     const timer = setInterval(() => {
-      setRemainingMs((prev) => {
-        if (prev <= 100) {
-          window.toastBridge.dismiss();
-          return 0;
-        }
-        return prev - 100;
-      });
+      const now = Date.now();
+      const delta = now - lastTime;
+      lastTime = now;
+      const next = Math.max(0, remainingRef.current - delta);
+      remainingRef.current = next;
+
+      if (next <= 0) {
+        clearInterval(timer);
+        setRemainingMs(0);
+        setData(null);
+        setHovered(false);
+        window.toastBridge.dismiss(activeToastId);
+        return;
+      }
+      setRemainingMs(next);
     }, 100);
     return () => clearInterval(timer);
   }, [data, hovered]);
 
   useEffect(() => {
     if (!cardRef.current) return undefined;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const h = Math.ceil(entry.contentRect.height + 16);
-        window.toastBridge.resize(h);
-      }
+    const ro = new ResizeObserver(() => {
+      if (!cardRef.current) return;
+      const h = Math.ceil(cardRef.current.getBoundingClientRect().height + 16);
+      window.toastBridge.resize(h);
     });
     ro.observe(cardRef.current);
     return () => ro.disconnect();
@@ -153,7 +171,13 @@ function ToastApp() {
               <button
                 type="button"
                 title="إغلاق"
-                onClick={() => window.toastBridge.dismiss()}
+                onClick={() => {
+                  const id = data.toastId;
+                  remainingRef.current = 0;
+                  setData(null);
+                  setHovered(false);
+                  window.toastBridge.dismiss(id);
+                }}
                 className="rounded-lg p-1 text-slate-500 transition hover:bg-rose-100 hover:text-rose-600 dark:text-slate-300 dark:hover:bg-rose-900/40"
               >
                 <X className="h-3.5 w-3.5" />
