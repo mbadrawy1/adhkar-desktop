@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    font-family: 'Cairo', 'Segoe UI', 'Tahoma', sans-serif;
+  }
+}
+
+/* Subtle Islamic geometric pattern overlay */
+.islamic-pattern-bg {
+  background-image: radial-gradient(circle at 25px 25px, rgba(15, 110, 86, 0.04) 2px, transparent 0),
+    radial-gradient(circle at 75px 75px, rgba(197, 155, 56, 0.04) 2px, transparent 0);
+  background-size: 100px 100px;
+}
+
+.dark .islamic-pattern-bg {
+  background-image: radial-gradient(circle at 25px 25px, rgba(46, 184, 138, 0.05) 2px, transparent 0),
+    radial-gradient(circle at 75px 75px, rgba(223, 180, 77, 0.04) 2px, transparent 0);
+}
+
+/* Clean custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 110, 86, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 110, 86, 0.45);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(46, 184, 138, 0.28);
+}
